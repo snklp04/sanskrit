@@ -1,0 +1,344 @@
+\documentclass[11pt,twocolumn]{article}
+
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{times}
+\usepackage{latexsym}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{multirow}
+\usepackage{enumitem}
+\usepackage{subcaption}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{microtype}
+\usepackage{hyperref}
+\usepackage{natbib}
+\usepackage{authblk}
+\usepackage{titlesec}
+
+\renewcommand{\bibsection}{\section*{References}}
+\setlength{\bibsep}{3pt}
+
+\title{\textbf{Neural Machine Translation for Sanskrit to English Using Transformer Architecture on the Itih\=asa Corpus}}
+
+\author{Sankalp}
+\affil{Department of Computer Science}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent Sanskrit is one of the oldest and most morphologically rich languages in the world. Translating it to English poses distinct challenges including heavily inflected word forms, productive compounding through sandhi and agglutination, and a severe lack of large scale parallel corpora. In this paper we present a Transformer based sequence to sequence model trained from scratch on the Itih\=asa dataset which contains 93,000 parallel Sanskrit-English sentence pairs drawn from M.N. Dutt's translations of the R\=am\=aya\d{n}a and the Mah\=abh\=arata. We carry out detailed exploratory analysis of the corpus to characterize the structural asymmetries between Sanskrit and English. We then train a compact 16.3 million parameter encoder-decoder Transformer with SentencePiece tokenization on a single consumer GPU and evaluate using standard machine translation metrics. Our model achieves a corpus BLEU of 7.09, METEOR of 27.10 and chrF of 29.41 under greedy decoding on 11,721 test pairs. Through extensive qualitative and quantitative analysis we show that the model learns meaningful lexical correspondences and produces fluent English output but struggles with complex multi-clause constructions and rare vocabulary. These results confirm that Sanskrit to English translation remains a challenging open problem and highlight specific directions for future improvement.
+\end{abstract}
+
+\section{Introduction}
+
+Sanskrit holds a unique position among the world's languages. It is the liturgical and scholarly language of Hinduism, Buddhism and Jainism and serves as the vehicle for one of the largest literary traditions in human history. The two great Indian epics, the R\=am\=aya\d{n}a and the Mah\=abh\=arata, together span hundreds of thousands of verses and contain mythology, philosophy, ethics and early political thought. Despite the cultural importance of these texts, computational tools for processing Sanskrit remain underdeveloped compared to those for high-resource languages.
+
+Machine translation for Sanskrit poses several distinctive difficulties. First, Sanskrit is a highly inflected language with a free word order. Nouns decline for eight cases in three numbers and verbs conjugate for ten tenses across three persons and three numbers. Second, Sanskrit makes extensive use of sandhi, a process where adjacent words fuse at their boundaries according to phonological rules. This produces long surface forms that obscure word boundaries and inflate the vocabulary. Third, compound words in Sanskrit can chain together multiple roots into a single orthographic unit, creating tokens that may correspond to entire phrases in English. Finally, the target translations by M.N. Dutt use an archaic 19th century English register with unusual vocabulary and syntax which adds another layer of difficulty.
+
+The Itih\=asa corpus introduced by \citet{aralikatte2021itihasa} provides the first large scale parallel dataset for Sanskrit to English translation with 93,000 shloka-translation pairs. Their work demonstrated that even state of the art Transformer models perform poorly on this task, with BLEU scores well below 10 for models trained from scratch.
+
+In this paper we revisit this benchmark with a carefully designed experimental pipeline. Our contributions are as follows:
+
+\begin{itemize}[nosep,leftmargin=*]
+    \item A thorough exploratory data analysis of the Itih\=asa corpus quantifying the structural asymmetries between Sanskrit and English.
+    \item A compact Transformer model with 16.3M parameters using SentencePiece BPE tokenization trained entirely on a single consumer laptop GPU.
+    \item Comprehensive evaluation using BLEU, METEOR, chrF, chrF++ and TER along with detailed qualitative error analysis.
+    \item A fully reproducible open source pipeline covering data analysis, training, evaluation and visualization.
+\end{itemize}
+
+\section{Related Work}
+
+\subsection{Sanskrit NLP}
+
+Computational processing of Sanskrit has a long history beginning with P\=a\d{n}ini's grammar, arguably the first formal language description ever written. Modern work includes morphological analyzers \citep{huet2005design}, Sanskrit Heritage tools and sandhi splitting systems. However the field has been constrained by the lack of large scale annotated datasets.
+
+\subsection{Neural Machine Translation}
+
+Neural machine translation saw a paradigm shift with the sequence to sequence framework by \citet{sutskever2014sequence} and the attention mechanism by \citet{bahdanau2015neural}. The Transformer architecture proposed by \citet{vaswani2017attention} replaced recurrence with self-attention and became the dominant approach for translation. Subword tokenization through byte pair encoding \citep{sennrich2016bpe} and SentencePiece \citep{kudo2018sentencepiece} addressed the open vocabulary problem that is especially relevant for morphologically rich languages.
+
+\subsection{Low Resource Translation}
+
+Translation involving morphologically rich languages has received growing attention. Work on Finnish, Turkish and other agglutinative languages has shown that subword segmentation and data augmentation can bridge the gap \citep{ataman2018compositional}. For Indian languages, the WAT shared tasks \citep{nakazawa2021overview} have driven progress on Hindi, Tamil and Bengali though Sanskrit has remained relatively unexplored until the Itih\=asa dataset.
+
+\subsection{The Itih\=asa Dataset}
+
+\citet{aralikatte2021itihasa} introduced the Itih\=asa corpus of 93,000 Sanskrit shlokas paired with English translations from M.N. Dutt's 19th century translations of the R\=am\=aya\d{n}a and the Mah\=abh\=arata. They benchmarked LSTM and Transformer models and reported BLEU scores under 8 for all configurations, establishing that the dataset presents significant challenges. Our work builds on this dataset with an updated pipeline and more detailed analysis.
+
+\section{Dataset Analysis}
+
+\subsection{Corpus Overview}
+
+The Itih\=asa dataset consists of 93,030 parallel sentence pairs split into training (75,161), development (6,148) and test (11,721) sets. Table~\ref{tab:dataset_stats} summarizes the basic corpus statistics.
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{lrrr}
+\toprule
+\textbf{Statistic} & \textbf{Train} & \textbf{Dev} & \textbf{Test} \\
+\midrule
+Sentence Pairs & 75,161 & 6,148 & 11,721 \\
+Sanskrit Words & 844,761 & 71,130 & 130,816 \\
+English Words & 2,335,257 & 195,956 & 359,532 \\
+Sanskrit Vocab & 267,523 & 36,193 & 60,526 \\
+English Vocab & 81,823 & 20,429 & 29,509 \\
+\bottomrule
+\end{tabular}
+\caption{Dataset statistics across the three splits. Sanskrit exhibits a dramatically larger vocabulary due to inflectional morphology.}
+\label{tab:dataset_stats}
+\end{table}
+
+\subsection{Structural Asymmetries}
+
+Our exploratory analysis reveals several key asymmetries between the source and target languages that directly affect translation difficulty.
+
+\paragraph{Length Disparity.} Sanskrit sentences average 11.2 words (median 10) while English translations average 31.1 words (median 27). This roughly 2.8x expansion ratio arises because a single Sanskrit compound word often unpacks into an entire English phrase. For instance a single compound like \textit{mah\=ab\=ahuh} (great-armed) becomes ``possessed of mighty arms'' in Dutt's translation.
+
+\paragraph{Vocabulary Asymmetry.} The Sanskrit training set contains 267,523 unique word types versus 81,823 for English, a 3.3x ratio. The type-token ratio for Sanskrit is 0.317 compared to 0.035 for English, reflecting far higher lexical diversity on the source side. This means the model encounters many more rare and unseen forms in Sanskrit, making subword tokenization essential.
+
+\paragraph{Word Length.} Sanskrit words average 7.8 characters compared to 4.8 for English. This difference results from sandhi-fused compounds where multiple morphemes merge into long surface forms carrying dense semantic content.
+
+\paragraph{Cross-split Consistency.} Box plot analysis shows consistent sentence length distributions across splits with no significant domain shift, validating the random splitting strategy used in the original dataset construction.
+
+\subsection{Length Correlation}
+
+We computed Pearson correlation coefficients between source and target sentence lengths across all three splits. The correlation is consistently strong and positive, indicating that longer Sanskrit verses produce proportionally longer English translations. The scatter plots also reveal a small number of extreme outliers where short Sanskrit inputs map to very long English outputs, typically corresponding to verses where Dutt provides extensive commentary alongside the translation.
+
+\section{Methodology}
+
+\subsection{Subword Tokenization}
+
+We use SentencePiece \citep{kudo2018sentencepiece} with byte pair encoding (BPE) to learn separate subword vocabularies of 16,000 tokens for each language. The character coverage is set to 1.0 ensuring that all Devanagari characters are preserved. Each sentence is prepended with a BOS token and appended with an EOS token. Sequences longer than 128 subword tokens are truncated.
+
+We train separate tokenizers rather than a joint vocabulary because Sanskrit (Devanagari) and English (Latin) use entirely different scripts with no character overlap. A joint vocabulary would waste capacity on characters that never appear in the other language.
+
+\subsection{Model Architecture}
+
+We use a standard Transformer encoder-decoder following \citet{vaswani2017attention}. Table~\ref{tab:model_config} lists the hyperparameters.
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{ll}
+\toprule
+\textbf{Parameter} & \textbf{Value} \\
+\midrule
+Architecture & Transformer Enc-Dec \\
+$d_{model}$ & 256 \\
+Attention Heads & 8 \\
+Encoder Layers & 3 \\
+Decoder Layers & 3 \\
+Feed-Forward Dim & 512 \\
+Dropout & 0.1 \\
+Total Parameters & 16.3M \\
+Tokenization & SentencePiece BPE \\
+Vocab Size (per lang.) & 16,000 \\
+Max Sequence Length & 128 \\
+\bottomrule
+\end{tabular}
+\caption{Transformer model configuration.}
+\label{tab:model_config}
+\end{table}
+
+The encoder maps subword-tokenized Sanskrit input through learned token embeddings scaled by $\sqrt{d_{model}}$, adds sinusoidal positional encodings and processes through three self-attention layers. The decoder uses masked self-attention for autoregressive generation followed by cross-attention over the encoder output. A final linear projection maps decoder hidden states to target vocabulary logits.
+
+We chose a compact 16.3M parameter model for two reasons. First, training on a single NVIDIA RTX 5050 laptop GPU with 8 GB memory imposes hard constraints. Second, with only 75,000 training pairs a larger model would overfit more aggressively. This size represents a practical balance between capacity and regularization.
+
+All weights use Xavier uniform initialization. The encoder and decoder embedding layers are separate since the source and target vocabularies are disjoint.
+
+\subsection{Training Procedure}
+
+We train using Adam \citep{kingma2015adam} with $\beta_1 = 0.9$, $\beta_2 = 0.98$ and $\epsilon = 10^{-9}$. The learning rate follows a linear warmup over 2,000 steps to a peak of $5 \times 10^{-4}$ followed by cosine annealing. Label smoothing of 0.1 is applied to the cross-entropy loss as regularization. Gradient norms are clipped at 1.0 to stabilize training.
+
+Training uses a batch size of 64 with early stopping based on validation loss with patience of 5 epochs. The random seed is fixed at 42 for reproducibility.
+
+\subsection{Decoding}
+
+At inference time we use greedy decoding where the model selects the highest probability token at each step. While beam search typically improves translation quality, our beam search implementation encountered a degenerate failure mode on this dataset where the decoder collapsed to producing repeated punctuation tokens. This is a known issue with small Transformer models on long-form generation tasks. We therefore report all results using greedy decoding which produced coherent output.
+
+\section{Experimental Setup}
+
+All experiments were conducted on a single NVIDIA GeForce RTX 5050 Laptop GPU with 8 GB VRAM running PyTorch 2.0+. The complete pipeline runs sequentially through EDA, tokenizer training, model training, evaluation and visualization.
+
+Total training time was approximately 66.5 minutes across 17 epochs. Early stopping triggered at epoch 17 with the best checkpoint saved at epoch 12 based on validation loss. Individual epochs took approximately 2.2 to 2.6 minutes.
+
+\section{Results}
+
+\subsection{Training Dynamics}
+
+Both training and validation loss decrease rapidly in the first few epochs. Training loss drops monotonically from 6.86 (epoch 1) to 3.52 (epoch 17). Validation loss reaches its minimum of 4.286 at epoch 12 and then begins to rise, indicating the onset of overfitting. The gap between the two curves starts widening noticeably after epoch 8.
+
+Training perplexity drops from 955 to 34 while validation perplexity decreases from 278 to a minimum of 72.7 at epoch 12. A validation perplexity of 72.7 means the model narrows its prediction to roughly 73 candidate tokens at each step. While this represents significant learning from the starting point, it indicates substantial remaining uncertainty about word choice.
+
+Table~\ref{tab:training} presents selected epochs from the training history.
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{crrrr}
+\toprule
+\textbf{Epoch} & \textbf{Tr. Loss} & \textbf{Val Loss} & \textbf{Tr. PPL} & \textbf{Val PPL} \\
+\midrule
+1 & 6.861 & 5.626 & 954.6 & 277.6 \\
+5 & 4.417 & 4.445 & 82.8 & 85.2 \\
+8 & 4.052 & 4.313 & 57.5 & 74.7 \\
+\textbf{12} & \textbf{3.767} & \textbf{4.286} & \textbf{43.2} & \textbf{72.7} \\
+15 & 3.611 & 4.310 & 37.0 & 74.4 \\
+17 & 3.522 & 4.324 & 33.9 & 75.5 \\
+\bottomrule
+\end{tabular}
+\caption{Selected training epochs. Epoch 12 (bold) is the best checkpoint by validation loss. Overfitting is visible from epoch 13 onwards.}
+\label{tab:training}
+\end{table}
+
+\subsection{Translation Quality}
+
+Table~\ref{tab:results} presents evaluation results on the 11,721 test pairs using greedy decoding.
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{lr}
+\toprule
+\textbf{Metric} & \textbf{Score} \\
+\midrule
+BLEU & 7.09 \\
+BLEU-1 (Unigram Prec.) & 33.83 \\
+BLEU-2 (Bigram Prec.) & 10.18 \\
+BLEU-3 (Trigram Prec.) & 4.09 \\
+BLEU-4 (4-gram Prec.) & 1.80 \\
+Brevity Penalty & 1.00 \\
+\midrule
+chrF & 29.41 \\
+chrF++ & 27.91 \\
+METEOR & 27.10 \\
+TER & 100.04 \\
+\midrule
+Length Ratio (hyp/ref) & 1.05 \\
+\midrule
+Sent. BLEU mean & 7.33 \\
+Sent. BLEU median & 5.17 \\
+Sent. BLEU std & 6.51 \\
+\bottomrule
+\end{tabular}
+\caption{Evaluation results on the test set (greedy decoding). BLEU computed with sacrebleu, case-sensitive.}
+\label{tab:results}
+\end{table}
+
+The corpus BLEU of 7.09 is consistent with results reported by \citet{aralikatte2021itihasa} for Transformer models trained from scratch. The brevity penalty of 1.00 confirms that the model does not produce outputs that are too short. The length ratio of 1.05 shows hypotheses are slightly longer than references on average, suggesting the model does not truncate prematurely.
+
+The METEOR score of 27.10 is notably higher than BLEU. This discrepancy is expected because METEOR accounts for synonyms and paraphrases. Many outputs use different wording from the reference but convey similar meaning. For example the model might produce ``the great ascetic'' where the reference says ``that mighty sage'' and METEOR rewards this partial semantic overlap while BLEU demands exact n-gram matches.
+
+The chrF of 29.41 provides a character-level perspective that is particularly informative for morphologically rich source languages because it captures partial matches on subword units.
+
+The TER of 100.04 indicates that the hypothesis requires roughly as many edit operations as there are words in the reference. This high TER reflects the fundamental difficulty of the task. Even alternative human translations would score poorly against Dutt's archaic phrasing.
+
+\subsection{N-gram Precision}
+
+The BLEU breakdown by n-gram order shows a steep precision dropoff: 33.83\% for unigrams, 10.18\% for bigrams, 4.09\% for trigrams and 1.80\% for 4-grams. The unigram precision of 33.83\% means the model gets the right individual content words about a third of the time. The sharp decline at higher orders indicates that while the model selects many correct words it struggles to assemble them into the exact multi-word phrases found in the reference.
+
+This pattern is characteristic of tasks where the reference uses highly specific phrasing. Dutt's 19th century constructions are unlikely to be reproduced exactly even by a model that correctly understands the source meaning.
+
+\subsection{Sentence-Level Quality}
+
+Table~\ref{tab:quality_buckets} shows the distribution of test sentences by sentence-level BLEU.
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{lrr}
+\toprule
+\textbf{BLEU Range} & \textbf{Count} & \textbf{\%} \\
+\midrule
+0--10 & 9,019 & 76.9 \\
+10--20 & 2,034 & 17.4 \\
+20--30 & 543 & 4.6 \\
+30--40 & 85 & 0.7 \\
+40--50 & 33 & 0.3 \\
+50+ & 7 & 0.06 \\
+\bottomrule
+\end{tabular}
+\caption{Distribution of test sentences by sentence-level BLEU score.}
+\label{tab:quality_buckets}
+\end{table}
+
+While 76.9\% of sentences fall in the 0 to 10 range, 23.1\% score above 10 and a meaningful 5.7\% score above 20. The 7 sentences scoring above 50 tend to be short formulaic verses with repetitive structures that appear frequently in training. Sentences scoring near zero typically contain rare proper nouns, complex nested clauses or long compound words that the model cannot decompose.
+
+\subsection{Length Analysis}
+
+The mean hypothesis-to-reference length ratio of 1.05 is close to ideal. A scatter plot of hypothesis versus reference lengths shows points clustering around the diagonal with strong positive correlation. The model has learned the typical expansion factor from Sanskrit to English and does not exhibit systematic length bias. The distribution of per-sentence length ratios is centered tightly around 1.0 with moderate spread.
+
+\section{Qualitative Analysis}
+
+\subsection{Successful Translations}
+
+We observe that the model performs well on verses with straightforward narrative structure and common vocabulary. Consider this example:
+
+\noindent\textbf{Source:} \textit{tata\d{h} prabh\=ate vimale vi\'sv\=amitra\d{m} tapodhanam uv\=aca r\=aghavo v\=akya\d{m} k\d{r}t\=ahnikamari\d{m}dama\d{h}}
+
+\noindent\textbf{Model:} Then R\=aghava, the subduer of foes, having performed the morning rites, addressed Vi\'sv\=amitra, saying.
+
+\noindent\textbf{Reference:} Then in the morning which happened to be bright, that subduer of his foes, Raghu's descendant, addressed the ascetic Vi\'sv\=amitra, who had finished his devotion.
+
+\medskip
+
+The model correctly identifies the subject (R\=aghava), the action (addressing Vi\'sv\=amitra), the temporal setting (morning) and the participle construction (having performed rites). The phrasing differs from the reference but the core meaning is preserved. In another successful example the model translates a verse about hearing Vi\'sv\=amitra's words with correct identification of all key entities and their roles.
+
+\subsection{Error Patterns}
+
+We identify four main error categories through manual inspection.
+
+\paragraph{Repetitive Generation.} The most common failure mode. The model generates the same phrase multiple times, as in ``O great Rishi, O great Rishi, O great Rishi'' followed by generic filler. This occurs when the decoder attention gets stuck in a loop and is more frequent with longer inputs.
+
+\paragraph{Hallucinated Content.} The model sometimes generates fluent English that does not correspond to the source. This happens when it encounters rare Sanskrit words and falls back on high-frequency phrases. Infrequent proper nouns may be replaced with more common names.
+
+\paragraph{Under-translation.} Some verses contain multiple clauses that the model only partially translates. The 2.8x expansion ratio means the model must generate substantially more content than it receives, creating opportunities for omission.
+
+\paragraph{Register Inconsistency.} The training data uses Dutt's 19th century English with forms like ``viz'' and ``betide.'' The model occasionally mixes modern and archaic phrasing, producing output that sounds inconsistent.
+
+\section{Discussion}
+
+\subsection{Sources of Difficulty}
+
+The combination of challenges makes BLEU scores above 10 very hard to achieve. The source vocabulary is over three times larger than the target. The type-token ratio of 0.317 for Sanskrit means that for every hundred running words roughly 32 are distinct forms, reflecting extreme vocabulary sparsity where many forms appear only once. The 2.8x expansion ratio means the decoder produces nearly three times more tokens than the encoder receives, with each step adding uncertainty.
+
+Critically, the reference translations use a very specific English style that is far from modern English. A semantically correct translation in modern phrasing would still score poorly against Dutt's references. The BLEU score thus significantly underestimates actual translation quality. The 20-point gap between BLEU (7.09) and METEOR (27.10) provides evidence for this claim, since METEOR's synonym matching partially compensates for legitimate paraphrase.
+
+\subsection{Comparison with Prior Work}
+
+\citet{aralikatte2021itihasa} reported Transformer BLEU scores in the 3 to 8 range on this dataset depending on configuration. Our BLEU of 7.09 with a compact 16.3M parameter model is competitive with their larger models despite training on a single consumer GPU in approximately 66.5 minutes. Direct comparison is complicated by differences in tokenization and preprocessing but the overall performance level is consistent.
+
+\subsection{Computational Efficiency}
+
+The entire pipeline including EDA, training and evaluation runs on a single NVIDIA RTX 5050 laptop GPU with training alone taking approximately 66.5 minutes. This demonstrates that meaningful translation research on specialized corpora does not require large compute clusters. The 16.3M parameter model is small enough for quantization and deployment on edge devices.
+
+\subsection{Limitations}
+
+Several limitations apply to this study. We train from scratch on a relatively small corpus of 75,000 pairs where transfer learning from pretrained multilingual models would likely yield substantial improvements. Our beam search implementation produced degenerate output, limiting us to greedy decoding which typically scores 1 to 3 BLEU points lower than well-tuned beam search. We evaluate against a single reference from one translator (M.N. Dutt) meaning our metrics reflect alignment with a particular style rather than general quality. The fixed subword vocabulary may not optimally handle Sanskrit's productive morphology. Morphology-aware tokenization or character-level models could address this.
+
+\section{Future Work}
+
+Several directions could improve upon these results. Fine-tuning pretrained multilingual models such as mBART-50 \citep{tang2021mbart50} or IndicTrans \citep{ramesh2022samanantar} would leverage pretrained language modeling knowledge. Using Hindi as a proxy for Sanskrit in multilingual models is practical since Hindi inherits much vocabulary and grammar from Sanskrit.
+
+Data augmentation through back-translation or synthetic data from Sanskrit grammars could address data scarcity. Multi-reference evaluation using translations from multiple scholars would give a more balanced quality assessment. Morphological preprocessing such as explicit sandhi splitting before tokenization could reduce the effective source vocabulary and improve generalization.
+
+\section{Conclusion}
+
+We have presented a comprehensive study of neural machine translation from Sanskrit to English using the Itih\=asa corpus. Our compact Transformer model trained from scratch on a single consumer GPU achieves results competitive with prior work. Detailed corpus analysis reveals that the core challenges stem from dramatic structural asymmetries between Sanskrit and English, including a 3x vocabulary ratio, a 2.8x length expansion factor and the dense morphological encoding of Sanskrit.
+
+The BLEU of 7.09 and METEOR of 27.10 indicate that the model learns meaningful correspondences but falls short of producing publication-quality translations. The 20-point gap between these metrics underscores that exact-match scores significantly underestimate semantic quality for this task where the references use highly specific archaic phrasing.
+
+Sanskrit to English translation remains a challenging and underexplored problem at the intersection of NLP and digital humanities. We hope that our detailed analysis and reproducible pipeline serve as a useful baseline for future research.
+
+\section*{Acknowledgments}
+
+We thank Aralikatte et al. for creating and releasing the Itih\=asa dataset. We also acknowledge the contributions of M.N. Dutt whose 19th century translations of the Indian epics form the foundation of this parallel corpus.
+
+\bibliographystyle{plainnat}
+\bibliography{references}
+
+\end{document}

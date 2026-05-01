@@ -1,0 +1,55 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+*.egg
+.eggs/
+*.so
+
+# Virtual environments
+venv/
+env/
+.venv/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Data files (too large for git)
+data/
+
+# Model checkpoints (too large for git)
+outputs/checkpoints/
+outputs/sp_models/*.model
+
+# NumPy arrays
+outputs/eval_greedy/*.npy
+outputs/eval_beam/*.npy
+
+# Plot images (can be regenerated)
+outputs/plots/
+outputs/eda_plots/
+
+# Node.js
+website/node_modules/
+website/.next/
+website/out/
+
+# Environment
+.env
+.env.local
+.env.production
+
+# Misc
+*.log
+.cursor/
